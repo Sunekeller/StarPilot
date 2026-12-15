@@ -104,7 +104,7 @@ class BookmarkIcon(Widget):
         continue
       if event.left_pressed:
         self.cancel_gesture()
-        if not can_start or not rl.check_collision_point_rec(event.pos, self._hit_rect):
+        if not can_start or not rl.check_collision_point_rec(rl.Vector2(event.pos.x, event.pos.y), self._hit_rect):
           continue
       elif not self._is_swiping:
         continue
@@ -318,14 +318,8 @@ class AugmentedRoadView(CameraView):
     height = self._offroad_label.get_content_height(int(text.width))
     self._offroad_label.render(rl.Rectangle(text.x, text.y, text.width, height))
     self._offroad_sublabel.render(rl.Rectangle(text.x, text.y + height + 8, text.width, text.height - height - 8))
-    for asset, width, height, y in (
-      ("onroad/driver_monitoring/dm_person.png", 42, 42, 48),
-      ("longitudinal/speed_dial.png", 48, 41, 120),
-      ("wheel.png", 43, 43, 192),
-    ):
-      texture = gui_app.texture(f"icons_mici/{asset}", width, height)
-      pos = rl.Vector2(rect.x + rect.width - 30 - width / 2, rect.y + y - height / 2)
-      rl.draw_texture_ex(texture, pos, 0.0, 1.0, rl.Color(255, 255, 255, 82))
+    from openpilot.starpilot.ui.umbra.umbra_parked_rail import draw_parked_indicators
+    draw_parked_indicators(rect)
 
   def _handle_mouse_release(self, mouse_pos: MousePos):
     # Don't trigger click callback if bookmark was triggered
@@ -399,8 +393,8 @@ class AugmentedRoadView(CameraView):
     # Use self._content_rect for positioning within camera bounds
     if show_navigation:
       self._navigation.render(rl.Rectangle(self._content_rect.x + self._content_rect.width, self.rect.y, PANEL_WIDTH, self.rect.height))
-    else:
-      self._confidence_ball.render(self.rect)
+    self._confidence_ball.set_visible(not show_navigation and (alert_to_render is None or not_animating_out))
+    self._confidence_ball.render(self.rect)
 
     self._bookmark_icon.render(self.rect)
 

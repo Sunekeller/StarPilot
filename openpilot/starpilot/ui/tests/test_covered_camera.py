@@ -73,7 +73,8 @@ def test_camera_keeps_receive_disconnect_and_latest_frame_while_covered(monkeypa
   camera._calc_frame_matrix = Mock(return_value=np.eye(3))
   camera._stream_type = cameraview.VisionStreamType.VISION_STREAM_NARROW_ROAD
   camera._render_egl, camera._render_textures = Mock(), Mock()
-  monkeypatch.setattr(cameraview, 'COMMA_HARDWARE', hardware)
+  camera._software_renderer = False
+  camera._use_egl = hardware
   rect = rl.Rectangle(0, 0, 476, 240)
   camera._render(rect, paint=False)
   assert camera.frame is frames[0] and camera._texture_needs_update
@@ -144,8 +145,9 @@ def test_covered_model_keeps_filters_geometry_leads_and_reveal_pixels(monkeypatc
       if not paint:
         draw.assert_not_called()
         line_draws.assert_not_called()
-    for field in ('_torque_filter', '_blend_filter', '_acceleration_x_filter', '_acceleration_x_filter2'):
+    for field in ('_torque_filter', '_blend_filter', '_ll_color_filter'):
       assert getattr(visible, field).x == getattr(covered, field).x
+    np.testing.assert_array_equal(visible._acceleration_x, covered._acceleration_x)
     assert visible._lane_centering_direction == covered._lane_centering_direction
     assert vars(visible._rainbow_path) == vars(covered._rainbow_path) | {'refresh_enabled': visible._rainbow_path.refresh_enabled}
     def box(rect):
@@ -284,10 +286,24 @@ def test_large_camera_paint_is_unchanged(monkeypatch, request, lead_mode, metric
 def test_shell_wires_native_gpu_status_layer(monkeypatch, request, profile):
   camera = Mock()
   session = make_session(monkeypatch, request, profile, camera)
-  rect, state = rl.Rectangle(30, 30, 2100, 1020), Mock()
+  rect, state = rl.Rectangle(30, 30, 2100, 1020), Mock(viewport_width=2160)
+  push, pop, translate, scale = Mock(), Mock(), Mock(), Mock()
+  monkeypatch.setattr(rl, 'rl_push_matrix', push)
+  monkeypatch.setattr(rl, 'rl_pop_matrix', pop)
+  monkeypatch.setattr(rl, 'rl_translatef', translate)
+  monkeypatch.setattr(rl, 'rl_scalef', scale)
   session.view.onroad.extra_overlays(rect, state)
-  kwargs = {'show_long_indicator': None} if profile == runtime_app.Profile.COMPACT else {}
-  camera.render_model_source_layer.assert_called_once_with(rect, **kwargs)
+  if profile == runtime_app.Profile.COMPACT:
+    camera.render_model_source_layer.assert_called_once_with(rect, show_long_indicator=None)
+    push.assert_not_called()
+  else:
+    camera.render_model_source_layer.assert_called_once()
+    placed = camera.render_model_source_layer.call_args.args[0]
+    assert (placed.x, placed.y, placed.width, placed.height) == (-90, -66, 210, 132)
+    push.assert_called_once_with()
+    pop.assert_called_once_with()
+    translate.assert_called_once_with(1793, 920, 0)
+    scale.assert_called_once_with(104 / 180, 104 / 180, 1)
 
 
 @pytest.mark.parametrize('choice', list(runtime_app.CameraViewChoice))
@@ -315,13 +331,25 @@ def test_compact_offroad_panel_only_draws_dim_static_icons(monkeypatch):
   view._offroad_label = Mock(get_content_height=Mock(return_value=48))
   view._offroad_sublabel = Mock()
   view._switch_stream_if_needed = Mock()
-  icons = Mock()
-  monkeypatch.setattr(native.rl, 'draw_texture_ex', icons)
+  from openpilot.starpilot.ui.umbra import umbra_parked_rail
+
+  icons, texture = Mock(), Mock()
+  upload = Mock(return_value=texture)
+  monkeypatch.setattr(native.rl, 'draw_texture', icons)
   monkeypatch.setattr(native.rl, 'draw_rectangle_rec', Mock())
-  monkeypatch.setattr(native.gui_app, 'texture', Mock())
+  monkeypatch.setattr(umbra_parked_rail, 'upload_image', upload)
   monkeypatch.setattr(native, 'ui_state', NS(ignition=False, panda_type=log.PandaState.PandaType.unknown))
-  native.AugmentedRoadView.render_offroad(view, native.rl.Rectangle(0, 0, 536, 240))
-  assert [call.args[-1].a for call in icons.call_args_list] == [82, 82, 82]
+  umbra_parked_rail.rail.cache_clear()
+  try:
+    native.AugmentedRoadView.render_offroad(view, native.rl.Rectangle(0, 0, 536, 240))
+  finally:
+    umbra_parked_rail.rail.cache_clear()
+  icons.assert_called_once_with(texture, 477, 9, native.rl.WHITE)
+  upload.assert_called_once()
+  bitmap = upload.call_args.args[0]
+  assert bitmap.size == (58, 222)
+  for y in (20, 92, 163):
+    assert 140 < bitmap.crop((12, y, 46, y + 48)).getchannel('R').getextrema()[1] < 245
   view._offroad_label.set_text.assert_called_once_with('StarPilot starting')
   view._offroad_sublabel.set_text.assert_called_once_with('system booting')
   view._switch_stream_if_needed.assert_not_called()

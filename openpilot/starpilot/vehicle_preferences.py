@@ -36,11 +36,13 @@ class VehicleStartupPreferences:
   toyota_enhanced_bsm: bool = field(default=False, kw_only=True)
   toyota_sng: bool = field(default=False, kw_only=True)
   jeep_brake_hold: bool = field(default=False, kw_only=True)
+  pacifica_hybrid_eco_mph: int = field(default=0, kw_only=True)
   turn_assist: bool = False
   gm_long_pitch: bool = True
   disable_bolt_long: bool = False
   honda_bosch_a_radar: bool = True
   tesla_preap_stock: bool = True
+  tesla_preap_no_pedal: bool = field(default=False, kw_only=True)
   tesla_preap_radar: RadarSettings | None = field(default=None, kw_only=True)
   tesla_preap_pedal: PedalSettings | None = field(default=None, kw_only=True)
   subaru_smoothing: Snapshot | None = field(default=None, kw_only=True)
@@ -100,6 +102,10 @@ class VehicleStartupPreferences:
       toyota = bool(enabled and requested and readable and safe in (None, b"0"))
       jeep_hold = bool(enabled and read_saved(params, "JeepBrakeHold", 8) == (b"1", True) and
                        readable and safe in (None, b"0"))
+      from opendbc.car.chrysler.pacifica_eco import PACIFICA_HYBRID_ECO_MIN_MPH, PACIFICA_HYBRID_ECO_MAX_MPH
+      eco_raw, eco_readable = read_saved(params, "PacificaHybridEcoMaxFutureSpeed", 8)
+      active_eco_values = {str(mph).encode(): mph for mph in range(PACIFICA_HYBRID_ECO_MIN_MPH, PACIFICA_HYBRID_ECO_MAX_MPH + 1)}
+      pacifica_eco = active_eco_values.get(eco_raw, 0) if enabled and eco_readable and readable and safe in (None, b"0") else 0
       volt_sng = bool(enabled and read_saved(params, "VoltSNG", 8) == (b"1", True) and
                       readable and safe in (None, b"0"))
       gm_auto_hold = bool(enabled and not disable_bolt and read_saved(params, "GMAutoHold", 8) == (b"1", True) and
@@ -148,6 +154,7 @@ class VehicleStartupPreferences:
                                         read_saved(params, "ToyotaEnhancedBsm", 8) == (b"1", True)),
                toyota_sng=bool(enabled and readable and safe in (None, b"0") and
                                read_saved(params, "SNGHack", 8) == (b"1", True)), jeep_brake_hold=jeep_hold,
+               pacifica_hybrid_eco_mph=pacifica_eco,
                gm_longitudinal_tune=selected_tune(params, enabled=enabled),
                toyota_lock_doors=bool(enabled and readable and safe in (None, b"0") and
                                      read_saved(params, "LockDoors", 8) == (b"1", True)),
@@ -160,7 +167,10 @@ class VehicleStartupPreferences:
                toyota_filter=bool(enabled and not disable_bolt and readable and safe in (None, b"0")),
                turn_assist=bool(enabled and assist and readable and safe in (None, b"0")),
                gm_long_pitch=pitch_enabled, disable_bolt_long=disable_bolt, honda_bosch_a_radar=honda_radar,
-               tesla_preap_stock=preap_stock, tesla_preap_radar=radar, tesla_preap_pedal=pedal)
+               tesla_preap_stock=preap_stock,
+               tesla_preap_no_pedal=bool(enabled and readable and safe in (None, b"0") and
+                                        read_saved(params, "NAPNoPedalACCEnabled", 8) == (b"1", True)),
+               tesla_preap_radar=radar, tesla_preap_pedal=pedal)
 
   def _prepare_honda_radar(self, cp) -> None:
     if cp.brand != "honda":
@@ -223,7 +233,8 @@ class VehicleStartupPreferences:
     cp = prepare_avh(cp, self.subaru_avh_startup)
     from opendbc.car.gm.values import apply_gm_auto_hold, apply_volt_one_pedal
     from openpilot.starpilot.car.tesla.preap_preferences import prepare_stock
-    prepare_stock(cp, self.tesla_preap_stock, self.tesla_preap_radar, self.tesla_preap_pedal)
+    prepare_stock(cp, self.tesla_preap_stock, self.tesla_preap_radar, self.tesla_preap_pedal,
+                  no_pedal_acc=self.tesla_preap_no_pedal)
     from opendbc.car.tesla.screen_button import apply_modern_aol
     apply_modern_aol(cp, self.tesla_aol, self.tesla_screen, self.tesla_screen_brake)
     from openpilot.starpilot.car.tesla.coop_preferences import prepare
@@ -233,6 +244,8 @@ class VehicleStartupPreferences:
     self._prepare_honda_radar(cp)
     from opendbc.car.chrysler.brake_hold import apply_brake_hold
     apply_brake_hold(cp, self.jeep_brake_hold)
+    from opendbc.car.chrysler.pacifica_eco import apply_pacifica_hybrid_eco
+    apply_pacifica_hybrid_eco(cp, self.pacifica_hybrid_eco_mph)
     if not self.toyota_filter:
       from opendbc.car.toyota.prius_longitudinal import prepare_stock as prepare_prius_stock
       prepare_prius_stock(cp)
@@ -274,7 +287,8 @@ class VehicleStartupPreferences:
     admitted_one_pedal = is_volt_one_pedal(cp)
     admitted_hold = is_gm_auto_hold(cp)
     from openpilot.starpilot.car.tesla.preap_preferences import prepare_stock
-    prepare_stock(cp, self.tesla_preap_stock, self.tesla_preap_radar, self.tesla_preap_pedal)
+    prepare_stock(cp, self.tesla_preap_stock, self.tesla_preap_radar, self.tesla_preap_pedal,
+                  no_pedal_acc=self.tesla_preap_no_pedal)
     from opendbc.car.tesla.screen_button import apply_modern_aol
     apply_modern_aol(cp, self.tesla_aol, self.tesla_screen, self.tesla_screen_brake)
     from openpilot.starpilot.car.tesla.coop_preferences import prepare
@@ -284,6 +298,8 @@ class VehicleStartupPreferences:
     self._prepare_honda_radar(cp)
     from opendbc.car.chrysler.brake_hold import apply_brake_hold
     apply_brake_hold(cp, self.jeep_brake_hold)
+    from opendbc.car.chrysler.pacifica_eco import apply_pacifica_hybrid_eco
+    apply_pacifica_hybrid_eco(cp, self.pacifica_hybrid_eco_mph)
     if not self.toyota_filter:
       from opendbc.car.toyota.prius_longitudinal import prepare_stock as prepare_prius_stock
       prepare_prius_stock(cp)

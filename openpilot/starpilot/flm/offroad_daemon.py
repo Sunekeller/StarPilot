@@ -537,6 +537,7 @@ def _run():
           report.analyzing({'status': 'fitting', 'reason': 'loading_parked_analysis'})
           report.publish()
           from openpilot.starpilot.flm.offroad_worker import OffroadWorker
+          from openpilot.starpilot.flm.segment_review import run_pending
 
           worker = OffroadWorker(
             params,
@@ -562,6 +563,11 @@ def _run():
         interrupted = None
         hardwared = _hardwared_process(sm, time.monotonic())
         hardwared_pid = hardwared.pid if hardwared is not None and hardwared.running and hardwared.pid > 0 else None
+        try:
+          run_pending(worker)
+        except (OSError, ValueError, RuntimeError):
+          cloudlog.exception('Could not complete manual FLM segment review')
+        interrupted = None
         if run_parked_analysis(worker, report, permission_loss=last_blocker):
           next_analysis = time.monotonic()
       report.publish()
@@ -594,7 +600,12 @@ def _clean_image():
   # Release both the manager's inherited heap and every parked allocation.
   # Reuse its launcher to retain crash/logging setup and the tracked PID.
   code = "from openpilot.system.manager.process import launcher; launcher('openpilot.starpilot.flm.offroad_daemon', 'steerlearnerd')"
-  os.execv(sys.executable, [sys.executable, '-c', code, _CLEAN_IMAGE])
+  # Queued msgq wakeups can target the same PID until the new image opens its first socket.
+  previous = signal.signal(signal.SIGUSR2, signal.SIG_IGN)
+  try:
+    os.execv(sys.executable, [sys.executable, '-c', code, _CLEAN_IMAGE])
+  finally:
+    signal.signal(signal.SIGUSR2, previous)
 
 
 def main():

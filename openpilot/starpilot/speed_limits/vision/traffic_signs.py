@@ -61,6 +61,8 @@ def feedback_panel_region(image):
   left, bottom = int(width * .45), int(height * .65)
   hsv = cv2.cvtColor(image[:bottom, left:], cv2.COLOR_BGR2HSV)
   amber = cv2.inRange(hsv, np.array((5, 160, 120)), np.array((35, 255, 255)))
+  if cv2.countNonZero(amber) < 10:
+    return None
   joined = cv2.morphologyEx(amber, cv2.MORPH_CLOSE, np.ones((21, 21), np.uint8))
   _, _, stats, _ = cv2.connectedComponentsWithStats(joined)
   matches = []
@@ -83,12 +85,14 @@ class SignDetections:
 
 
 class TrafficSignModelCore(model.VisionModelCore):
-  DETECTOR_SHA256 = 'dd9398ca0df68abdbc1120d41859d17d634a21a625b1191d10b5e4ddf88de7c8'
+  DETECTOR_SHA256 = '56c847ce33ef4d46a41660b13e02c90b0bd7fb5b80746905b8d5ae152fc50f01'
   PROPOSAL_LOGIT_CALIBRATION = .16
   PUBLISHED_SCORE_MARGIN = .001
-  STOP_PROJECTION_SHA256 = "a744df1b585bfd80a2a983229509f52bf2f09714d9df011109ad1b8b875aaecc"
+  STOP_PROJECTION_SHA256 = "f1740735f21c43cd51b7fdd18d33ac2ad8398d45f4d5a1469879878f8e76f270"
   ASSET_MANIFEST = (DETECTOR_SHA256, model.VisionModelCore.CLASSIFIER_SHA256, MODEL_SHA256, STOP_PROJECTION_SHA256)
-  MODEL_ID = (hashlib.sha256(("vision_joint_stop_projection_identity_v1\n" + "\n".join(ASSET_MANIFEST) + "\n").encode()).hexdigest() +
+  DSP_MANIFEST_SHA256 = "2a0e342ad1488e16c3a8461df6a500143f832d6afe83735facf62f2b75740ef1"
+  MODEL_ID = (hashlib.sha256(("vision_joint_stop_projection_identity_v2\n" + "\n".join(ASSET_MANIFEST) +
+                             "\n" + DSP_MANIFEST_SHA256 + "\n").encode()).hexdigest() +
               ":" + model.VisionModelCore.CLASSIFIER_SHA256)
   STOP_THRESHOLD = .6
   _speed_face_filter: SpeedFaceVerifier | None = None
@@ -143,6 +147,7 @@ class TrafficSignModelCore(model.VisionModelCore):
   def reset(self) -> None:
     super().reset()
     self.stop_detections = ()
+    self.last_speed_proposals = ()
     self._tiny_candidate = None
     self._tiny_recovery = False
     if self._speed_face_filter is not None:
@@ -180,6 +185,7 @@ class TrafficSignModelCore(model.VisionModelCore):
   def _collect_detector_classifier_proposals(self, frame_bgr):
     self._tiny_candidate = None
     proposals = super()._collect_detector_classifier_proposals(frame_bgr)
+    self.last_speed_proposals = proposals
     callback = getattr(self, '_stop_ready_callback', None)
     if callback is not None and self.net is not None:
       callback(tuple(self.stop_detections))
