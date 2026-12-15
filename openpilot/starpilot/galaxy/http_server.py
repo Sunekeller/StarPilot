@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from functools import lru_cache
 import gzip
+import hashlib
 from ipaddress import IPv4Address, ip_address, ip_network
 import json
 import mimetypes
@@ -157,7 +158,7 @@ class _LocalHTTPServer(ThreadingHTTPServer):
                    'bluetooth_authority', 'bluetooth_source', 'model_manager_source', 'model_authority', 'layout_authority', 'favorites_source',
                    'sound_authority', 'sound_source', 'software_operations_source', 'drive_stats_authority', 'drive_stats_source',
                    'pairing_authority', 'evidence_source', 'device_state_source', 'navigation_source', 'drive_physical_source', 'notification_source',
-                   'starport_setup_source'):
+                   'starport_setup_source', 'replay_channel_source'):
         close = getattr(getattr(self, name, None), 'close', None)
         if callable(close):
           cleanup.callback(close)
@@ -229,7 +230,9 @@ def static_asset(path: str, identity: tuple[int, int, int]):
   packed = gzip.compress(body, compresslevel=5, mtime=0) if compressible and len(body) > 1024 else body
   if len(packed) >= len(body):
     packed = body
-  return body, packed, content_type
+  plain_etag = '"' + hashlib.sha256(body).hexdigest() + '"'
+  packed_etag = plain_etag if packed is body else '"' + hashlib.sha256(packed).hexdigest() + '"'
+  return body, packed, content_type, plain_etag, packed_etag
 
 
 class _LocalHTTPHandler(BaseHTTPRequestHandler):

@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from openpilot.common.test import require_value
-from openpilot.starpilot.models.catalog import ARTIFACT_ABI, BUNDLED_CURRENT, CATALOG_PATH, DEFAULT_SMALL
+from openpilot.starpilot.models.catalog import ARTIFACT_ABI, BUNDLED_CURRENT, CATALOG_PATH, DEFAULT_SMALL, MANIFEST_VERSION
 from openpilot.starpilot.models.manager import (
   ModelError, ModelManager, atomic_json, catalog, preferences, randomize_next_start, resolve_runtime, validate_manifest,
 )
@@ -66,6 +66,7 @@ class ModelManagerTest(unittest.TestCase):
       identity.start()
       self.addCleanup(identity.stop)
     self.manifest = json.loads(CATALOG_PATH.read_text())
+    self.manifest["manifest_version"] = MANIFEST_VERSION
     self.row = next(x for x in self.manifest['models'] if x['id'] == 'gwm8223')
     self.row.update(artifact_format=ARTIFACT_ABI, artifact_sha256=hashlib.sha256(self.data).hexdigest(),
                     artifact_size=len(self.data), artifact_chunk_count=2)
@@ -95,6 +96,16 @@ class ModelManagerTest(unittest.TestCase):
 
   def model_status(self):
     return next(x for x in self.manager.snapshot()['models'] if x['value'] == 'gwm8223')
+
+  def test_upstream_master_badge_is_optional_and_only_a_literal_true(self):
+    self.assertFalse(self.model_status()['upstreamMaster'])
+    for value, expected in ((True, True), (False, False), ("true", False), (1, False)):
+      with self.subTest(value=value):
+        self.row["op_master"] = value
+        self.manager._refresh()
+        status = self.model_status()
+        self.assertIs(status['upstreamMaster'], expected)
+        self.assertTrue(status['downloadAvailable'])
 
   def test_bench_can_download_without_unlocking_parked_changes(self):
     self.parked = False
@@ -175,7 +186,7 @@ class ModelManagerTest(unittest.TestCase):
     self.assertEqual(selected.small_id, 'gwm8223')
     assert selected.small_path is not None
     self.assertEqual(selected.small_path.read_bytes(), self.data)
-    self.assertTrue(all('/v26/' in u or 'model_names_v26.json' in u for u in self.urls))
+    self.assertTrue(all('/v26/' in u or f'model_names_v{MANIFEST_VERSION}.json' in u for u in self.urls))
 
   def test_corruption_never_publishes_or_selects(self):
     self.bad = True

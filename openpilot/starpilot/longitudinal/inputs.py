@@ -3,6 +3,7 @@ from opendbc.car.hyundai.ioniq5pe_long_profile import qualified as pe_long_quali
 from dataclasses import replace
 import os
 import time
+from numpy import interp
 
 from opendbc.car.interfaces import ACCEL_MAX
 from opendbc.car.toyota.pedal import supports_standstill_resume
@@ -17,7 +18,7 @@ from openpilot.starpilot.longitudinal.toyota_output_policy import (CLOCK_PAIR_MA
                                                                  development_enabled as toyota_development_enabled,
                                                                  production_enabled as toyota_production_enabled, leads_from_radar)
 from openpilot.starpilot.longitudinal.ioniq6_start import StartEvidence, eligible as ioniq6_start_eligible
-from openpilot.starpilot.longitudinal.force_stop_braking import eligible as distance_braking_eligible
+from openpilot.starpilot.longitudinal.enhanced_stop_braking import eligible as distance_braking_eligible
 from openpilot.starpilot.longitudinal.lead_takeoff_preferences import TakeoffPreferences
 from openpilot.starpilot.longitudinal.takeoffs import eligible as takeoff_eligible
 from opendbc.car.gm.conventional_pedal import policy_for as conventional_pedal_policy_for
@@ -163,7 +164,7 @@ class LongitudinalInputs:
   def context(self, active):
     context = self._vehicle_context(active)
     if active and self.force_stop_distance_braking:
-      from openpilot.starpilot.longitudinal.force_stop_braking import current_braking
+      from openpilot.starpilot.longitudinal.enhanced_stop_braking import current_braking
       context = replace(context, force_stop_braking=current_braking(self.sm, time.monotonic_ns()))
     self.faster_takeoffs = bool(self.takeoff_preferences is not None and
                                self.takeoff_preferences.sample(time.monotonic_ns()))
@@ -211,7 +212,8 @@ class LongitudinalInputs:
   def _bolt_cruise_settle(self):
     sm = self.sm
     cs, plan, state, device = (sm[name] for name in ('carState', 'longitudinalPlan', 'selfdriveState', 'deviceState'))
-    if (not device.started or not state.enabled or state.experimentalMode or
+    # The cruise candidate can own a small set-speed correction during End-to-End.
+    if (not device.started or not state.enabled or
         not cs.canValid or cs.canTimeout or cs.gasPressed or cs.brakePressed or cs.regenBraking or
         cs.vEgo < 20. or not 0. < cs.vEgo - cs.vCruise / 3.6 < .224 or
         not -.10 < plan.aTarget < -.05 or plan.longitudinalPlanSource != 'cruise' or
@@ -464,6 +466,13 @@ class LongitudinalInputs:
     ceiling = profile.acceleration_max if profile is not None else None
     if self.gm_profile_host is not None and profile is None and not self.gm_profile_host.disabled:
       return None
+    lead = leads[0]
+    approach = 0.0
+    if lead.present and sm['longitudinalPlan'].hasLead and 0.0 < lead.distance_m < 28.0:
+      approach = (interp(lead.distance_m, (18.0, 28.0), (1.0, 0.0)) *
+                  interp(abs(lead.speed_mps), (0.75, 2.0), (1.0, 0.0)) *
+                  interp(sm['carState'].vEgo - lead.speed_mps, (1.0, 2.5), (0.0, 1.0)))
     return PedalStartEvidence(drive_id, now_ns, any(lead.present for lead in leads), traffic_mode=traffic_mode,
-                              custom_acceleration=profile.custom_acceleration if profile is not None else False, profile_max_accel=ceiling)
+                              custom_acceleration=profile.custom_acceleration if profile is not None else False,
+                              profile_max_accel=ceiling, stopped_lead_approach=float(approach))
 
