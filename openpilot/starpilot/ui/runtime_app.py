@@ -68,7 +68,7 @@ from openpilot.starpilot.ui.maps_state import MapStatusSource
 from openpilot.starpilot.galaxy.access import GalaxyAccessOwner, default_owner
 from openpilot.starpilot.ui.galaxy_access import GalaxyAccessFlow
 from openpilot.starpilot.ui.home_state import HomeAction, HomeActionKind
-from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile, default_font_directory
+from openpilot.starpilot.ui.presentation import BitmapFonts, FontRole, Profile, configured_font_directory, shared_gui_fonts
 from openpilot.starpilot.ui.startup import slc_action_transport_enabled, validate_artwork, validate_fonts
 from openpilot.starpilot.speed_limits.vision_gate import diagnostic_choice_enabled
 from openpilot.starpilot.ui.bluetooth_status import BluetoothStatusSource
@@ -166,11 +166,11 @@ class StarShellSession(TeslaSpeedActions):
   _detector_configured = False
 
   def __init__(self, profile: Profile, camera_owner: Any, *, network_layer: Any = None, settings_layer: Any = None):
-    font_dir = os.environ.get("STARPILOT_UI_FONT_DIR")
+    font_dir = configured_font_directory()
     self.profile = profile
     self.network_layer = network_layer
     self.settings_layer = settings_layer
-    self.fonts = BitmapFonts(profile, Path(font_dir) if font_dir else default_font_directory())
+    self.fonts = BitmapFonts(profile, font_dir, shared_fonts=shared_gui_fonts(font_dir))
     self.pip_renderer = PiPRenderer("curved" if profile == Profile.COMPACT else "bubble")
     self.pip_warning = PiPWarningSource()
     self._pip_saved = None
@@ -181,14 +181,18 @@ class StarShellSession(TeslaSpeedActions):
       self.camera_owner = camera_owner
       self.camera_paint = True
       def camera_layer(rect, state):
+        road_style = state.customization["roadColors"][profile.value]
+        signals = state.border_signals
+        if state.customization.get("blindSpotLaneShading") and signals is not None and (signals.left_blindspot or signals.right_blindspot):
+          road_style = {**road_style, "blindSpotSides": (signals.left_blindspot, signals.right_blindspot)}
         if profile == Profile.COMPACT:
           camera_owner.render_camera_model_layer(rect, camera_view=state.appearance.camera_view,
                                                  reverse_driver=state.reverse_driver_camera, markers=path_markers(state),
-                                                 road_style=state.customization["roadColors"]["compact"], paint=self.camera_paint)
+                                                 road_style=road_style, paint=self.camera_paint)
         else:
           camera_owner.render_camera_model_layer(rect, camera_view=state.appearance.camera_view,
                                                  reverse_driver=state.reverse_driver_camera, markers=path_markers(state),
-                                                 road_style=state.customization["roadColors"]["large"])
+                                                 road_style=road_style)
       self.view = ShellView(self.fonts, Path(__file__).parents[2] / "selfdrive/assets",
                             camera_layer=camera_layer,
                             pip_layer=self._render_pip)

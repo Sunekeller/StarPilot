@@ -1247,6 +1247,7 @@ class FeatureSettingsOwner:
       rows.append(self._bool_row(LEAD_TAKEOFF_KEY, "Faster Takeoffs", self.authority("preferences"),
                                 reason="Improves launches from a stop and responds sooner when a lead starts moving. " +
                                        "Selected acceleration profiles, stop detection and vehicle limits still apply."))
+      rows.append(self._bool_row(NUDGE_KEY, "Add Extra Boost", self.authority("preferences")))
       downhill_allowed = allowed and self.authority("long") and self._value(PLANNER_SELECTION_KEY)[0] == "1"
       downhill = self._bool_row(DOWNHILL_KEY, "Coast Downhills", downhill_allowed,
                                 "Lets gravity carry the car above set speed without targeting a higher speed. Changes apply while driving.")
@@ -1317,10 +1318,7 @@ class FeatureSettingsOwner:
       level = SettingLevel.ADVANCED
       allowed = configurable and system_long
       name = page.title()
-      if page == "relaxed":
-        rows.append(self._bool_row(NUDGE_KEY, "Speed Nudge in Relaxed", self.authority("preferences"),
-                                  reason="Helps End to End return to set speed on clear roads in the Relaxed personality.",
-                                  level=SettingLevel.ADVANCED))
+
       rows.append(self._number_row(BOOST_KEYS[page], "End to End Boost Strength",
                                    allowed and self._value(PLANNER_SELECTION_KEY)[0] == "1",
                                    level=SettingLevel.ADVANCED))
@@ -1377,7 +1375,7 @@ class FeatureSettingsOwner:
             default_curve = [TRAFFIC_CRUISE_BRAKE_MAGNITUDE] * len(ACCELERATION_SPEEDS_MPH)
           else:
             low = float(self.params.get_default_value("TrafficFollow"))
-            high = float(self.params.get_default_value("RelaxedFollow"))
+            high = float(self.params.get_default_value("AggressiveFollow"))
             default_curve = [low + (high - low) * min(speed * MPH_TO_MPS / 25.0, 1.0)
                              for speed in FOLLOWING_SPEEDS_MPH]
           for index, speed in enumerate(range(0, 91, 10)):

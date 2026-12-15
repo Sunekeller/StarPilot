@@ -159,7 +159,12 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
       return (threshold + shaping.KIA_CARNIVAL_HEV_CENTER_FRICTION_INCREMENT * self.hev_center_weight,
               shaping.get_kia_carnival_friction_center_fade_scale(setpoint, speed))
     if self.profile == 'tucson_4th_gen':
-      return shaping.get_tucson_4th_gen_friction_threshold(speed, setpoint, jerk), 1
+      threshold = shaping.get_tucson_4th_gen_friction_threshold(speed, setpoint, jerk)
+      if self.steering_pressed or self.previous_pressed:
+        return threshold, 1.0
+      road_speed = np.interp(speed, (4., 10.), (0., 1.))
+      shallow_turn = np.interp(abs(setpoint), (.30, .85), (1., 0.))
+      return threshold, 1.0 - .45 * road_speed * shallow_turn
     if self.profile == 'kona_non_scc':
       return shaping.get_kona_non_scc_friction_threshold(speed, setpoint, jerk), 1
     if self.profile == 'kona_ev_2022':
@@ -180,7 +185,15 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
         transition = np.interp(abs(self.jerk_filter.x), (.8, 1.5), (1., 0.))
         feedback = np.interp(abs(error), (.14, .38), (0., 1.))
         damping += .35 * highway * curve * transition * feedback
-      return error * (1.0 - damping)
+      feedback = error * (1.0 - damping)
+      if abs(error) > .12 and abs(setpoint) < 1.55 and (1. < speed < 5. or 15. < speed < 31.):
+        road_weight = np.interp(speed, (15., 18., 27., 31.), (0., 1., 1., 0.))
+        crawl_weight = np.interp(speed, (1., 2., 3.5, 5.), (0., 1., 1., 0.))
+        turn_weight = np.interp(abs(setpoint), (.62, 1.55), (1., 0.))
+        steady_weight = np.interp(abs(self.jerk_filter.x), (.65, 1.5), (1., 0.))
+        error_weight = np.interp(abs(error), (.12, .38), (0., 1.))
+        feedback *= 1.0 - (.42 * road_weight + .22 * crawl_weight) * turn_weight * steady_weight * error_weight
+      return feedback
     return error * (1.0 - shaping.KIA_CARNIVAL_HEV_CENTER_ERROR_REDUCTION * self.hev_center_weight)
 
   def jerk_deadzone(self, setpoint, jerk, measurement, speed):

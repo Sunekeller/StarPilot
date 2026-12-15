@@ -242,7 +242,8 @@ def temporary_steering_advisory(CP, CS, sm, metric, soft_disable_time, personali
   mazda_aol = mazda_aol_qualified(CP, marked_only=True)
   return Alert("Steering Assist Temporarily Unavailable", "", AlertStatus.userPrompt, AlertSize.small,
                Priority.LOW, VisualAlert.none if mazda_aol else VisualAlert.steerRequired,
-               AudibleAlert.none if mazda_aol else AudibleAlert.prompt, 1.8)
+               # Also silent above 85 deg, where the fault is the self-inflicted >90 deg EPS fault-avoidance pulse
+               AudibleAlert.none if mazda_aol or abs(CS.steeringAngleDeg) > 85 else AudibleAlert.prompt, 1.8)
 
 
 def startup_master_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
@@ -262,14 +263,6 @@ def below_steer_speed_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.S
     "",
     AlertStatus.userPrompt, AlertSize.small,
     Priority.LOW, VisualAlert.none, AudibleAlert.prompt, 0.4)
-
-
-def steer_temp_unavailable_silent_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
-  # Silent only above 85 deg, where the fault is the self-inflicted >90 deg EPS fault-avoidance pulse
-  alert = temporary_steering_advisory(CP, CS, sm, metric, soft_disable_time, personality)
-  if abs(CS.steeringAngleDeg) > 85:
-    alert.audible_alert = AudibleAlert.none
-  return alert
 
 
 def calibration_incomplete_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
@@ -528,7 +521,7 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
   # ********** events only containing alerts that display while engaged **********
 
   EventName.steerTempUnavailableSilent: {
-    ET.WARNING: steer_temp_unavailable_silent_alert,
+    ET.WARNING: temporary_steering_advisory,
   },
 
   EventName.driverDistracted1: {

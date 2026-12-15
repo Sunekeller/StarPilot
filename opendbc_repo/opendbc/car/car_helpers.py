@@ -13,7 +13,8 @@ from opendbc.car.gm.pedal_capability import automatic_bolt_candidate
 from opendbc.car.gm.discovery import (automatic_trax_candidate, automatic_volt_ascm_candidate, automatic_volt_candidate,
                                      normal_bus0_topology as gm_normal_bus0_topology)
 from opendbc.car.gm.values import CAR as GM
-from opendbc.car.ford.discovery import (normal_bus0_selection as ford_normal_bus0_selection,
+from opendbc.car.ford.discovery import (LIGHTNING_EPS_ADDRESS, lightning_eps_retry_bus,
+                                       normal_bus0_selection as ford_normal_bus0_selection,
                                        normal_bus0_queries as ford_normal_bus0_queries, normal_bus_query_brand)
 from opendbc.car.volvo.discovery import normal_bus_topology as volvo_normal_bus_topology, v60_bus_topology as volvo_v60_bus_topology
 from opendbc.car.hyundai.discovery import kona_electric_se_candidate, normal_bus_topology
@@ -24,6 +25,8 @@ from opendbc.car.honda.values import CAR as HONDA, HondaFlags
 from opendbc.car.mazda.discovery import normal_bus0_topology as mazda_normal_bus0_topology
 from opendbc.car.chrysler.discovery import normal_bus_topology as chrysler_normal_bus_topology
 from opendbc.car.tesla.discovery import normal_bus0_topology as tesla_normal_bus0_topology
+from opendbc.car.volkswagen.discovery import golf_normal_bus_topology
+from opendbc.car.volkswagen.values import CAR as VOLKSWAGEN
 from opendbc.car.values import BRANDS
 from opendbc.car.vin import get_vin, is_valid_vin, VIN_UNKNOWN
 
@@ -120,7 +123,7 @@ def _tesla_fw_uses_normal_bus0() -> bool:
 # **** for use live only ****
 def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_multiplexing: ObdCallback,
                 cached_params: CarParamsT | None, *, known_gm_bus0: bool = False, known_ford_bus0: bool = False,
-                known_tesla_bus0: bool = False, known_honda_accord: bool = False
+                known_tesla_bus0: bool = False, known_honda_accord: bool = False, known_vw_golf: bool = False
                 ) -> tuple[str | None, dict, str, list[CarParams.CarFw], CarParams.FingerprintSource, bool]:
   if known_ford_bus0 and (known_gm_bus0 or not ford_normal_bus0_queries()):
     raise ValueError('Ford discovery topology no longer uses normal bus 0')
@@ -199,7 +202,8 @@ def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_mu
           ('honda' if honda_normal_bus_topology(normal_bus_packets) else None) or
           ('honda_nidec' if nidec_bus0_topology(normal_bus_packets) else None) or
           ('chrysler' if chrysler_normal_bus_topology(normal_bus_packets) else None) or
-          ('mazda' if mazda_normal_bus0_topology(normal_bus_packets) else None)) is not None:
+          ('mazda' if mazda_normal_bus0_topology(normal_bus_packets) else None) or
+          ('volkswagen' if known_vw_golf and golf_normal_bus_topology(normal_bus_packets) else None)) is not None:
 
         set_obd_multiplexing(False)
         warmup_remaining = 0.1 - (time.monotonic() - start_time)
@@ -238,6 +242,12 @@ def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_mu
         vin_rx_addr, vin_rx_bus, vin = get_vin(can_recv, can_send, (0, 1))
         ecu_rx_addrs = get_present_ecus(can_recv, can_send, set_obd_multiplexing)
         car_fw = get_fw_versions_ordered(can_recv, can_send, set_obd_multiplexing, vin, ecu_rx_addrs)
+      if (retry_bus := lightning_eps_retry_bus(car_fw)) is not None:
+        set_obd_multiplexing(False)
+        retry_fw = get_fw_versions(can_recv, can_send, set_obd_multiplexing, query_brand='ford',
+                                   normal_bus_only=True, query_bus=retry_bus, identification_address=LIGHTNING_EPS_ADDRESS)
+        car_fw.extend(retry_fw)
+        ecu_rx_addrs.update((fw.responseAddress, fw.subAddress or None, fw.bus) for fw in retry_fw if fw.responseAddress > 0)
       cached = False
 
     exact_fw_match, fw_candidates = match_fw_to_car(car_fw, vin)
@@ -305,6 +315,7 @@ def get_car(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_multip
   known_gm_bus0 = (explicit_candidate in interface_names['gm'] and _gm_fw_uses_normal_bus0())
   known_ford_bus0 = ford_normal_bus0_selection(explicit_candidate)
   known_tesla_bus0 = explicit_candidate in interface_names['tesla'] and _tesla_fw_uses_normal_bus0()
+  known_vw_golf = explicit_candidate == VOLKSWAGEN.VOLKSWAGEN_GOLF_MK7
   if known_gm_bus0 and cached_params is not None and (
       cached_params.brand != 'gm' or cached_params.carFingerprint != explicit_candidate):
     cached_params = None
@@ -323,6 +334,11 @@ def get_car(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_multip
   elif known_tesla_bus0:
     candidate, fingerprints, vin, car_fw, source, exact_match = fingerprint(
       can_recv, can_send, set_obd_multiplexing, cached_params, known_tesla_bus0=True)
+  elif known_vw_golf:
+    if cached_params is not None and (cached_params.brand != 'volkswagen' or cached_params.carFingerprint != explicit_candidate):
+      cached_params = None
+    candidate, fingerprints, vin, car_fw, source, exact_match = fingerprint(
+      can_recv, can_send, set_obd_multiplexing, cached_params, known_vw_golf=True)
   elif forced_candidate == HONDA.HONDA_ACCORD:
     candidate, fingerprints, vin, car_fw, source, exact_match = fingerprint(
       can_recv, can_send, set_obd_multiplexing, cached_params, known_honda_accord=True)
