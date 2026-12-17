@@ -12,6 +12,10 @@ from opendbc.car.lateral import AngleSteeringLimitsVM
 Ecu = CarParams.Ecu
 
 
+LEGACY_STEER_MAX = 255
+IONIQ_EV_LTD_TEST_STEER_MAX = 300
+
+
 class CarControllerParams:
   ACCEL_MIN = -3.5 # m/s^2
   ACCEL_MAX = 2.0 # m/s^2
@@ -38,6 +42,12 @@ class CarControllerParams:
           CP.carFingerprint != CAR.KIA_CARNIVAL_HEV_4TH_GEN):
         self.STEER_DELTA_UP = 10
         self.STEER_DELTA_DOWN = 8
+
+    # TEST: Ioniq Electric 2019 above the legacy 255 limit, to see whether its EPS delivers more torque or clips.
+    # Panda safety allows 384 for this car. torque_data/params.toml scales LAT_ACCEL_FACTOR by the same ratio,
+    # so commands below the old limit stay physically unchanged. Set back to 255 (and the factor) to undo.
+    elif CP.carFingerprint == CAR.HYUNDAI_IONIQ_EV_LTD:
+      self.STEER_MAX = IONIQ_EV_LTD_TEST_STEER_MAX
 
     # To determine the limit for your car, find the maximum value that the stock LKAS will request.
     # If the max stock LKAS request is <384, add your car to this list.

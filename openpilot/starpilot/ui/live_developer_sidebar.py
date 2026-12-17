@@ -1,4 +1,5 @@
 import math
+import time
 from dataclasses import dataclass
 
 from openpilot.starpilot.ui.raylib import rl
@@ -21,15 +22,59 @@ def finite(value):
     return None
 
 
+LEGACY_STEER_MAX = 255.  # the limit the raised-torque test compares against (LKAS units)
+EPS_SETTLE_SECONDS = .5   # EPS output lags the command; keep the two buckets apart after a raised command
+
+
+def steer_command_max(cp):
+  if getattr(cp, 'brand', None) != 'hyundai':
+    return None
+  try:
+    from opendbc.car.hyundai.values import CarControllerParams
+    return finite(CarControllerParams(cp).STEER_MAX)
+  except Exception:
+    return None
+
+
 class DeveloperMetrics:
   def __init__(self):
     self.drive = None
     self.maximum = None
     self.driver_torque = None  # smoothed column torque sensor reading (raw MDPS units)
+    self.command_max = None    # (fingerprint, STEER_MAX) of the current car
+    self.command_peak = None   # largest torque command this drive (LKAS units)
+    self.eps_legacy = None     # largest EPS output while the command stayed within the legacy limit
+    self.eps_raised = None     # largest EPS output while the command was above it
+    self.raised_at = None
 
-  def observe(self, *, drive, car, delay, torque, parameters, metric, cp=None, applied=None, delay_selection=None):
+  def observe_torque_test(self, car, cp, output, now):
+    """Peaks for the raised STEER_MAX test: does the EPS deliver more above the legacy limit, or clip?"""
+    fingerprint = str(getattr(cp, 'carFingerprint', '')) if cp is not None else None
+    if fingerprint is not None and (self.command_max is None or self.command_max[0] != fingerprint):
+      self.command_max = fingerprint, steer_command_max(cp)
+    limit = self.command_max[1] if self.command_max is not None and fingerprint is not None else None
+    normalized = finite(getattr(getattr(output, 'actuatorsOutput', None), 'torque', None)) if output is not None else None
+    if limit is None or normalized is None:
+      return None
+    command = abs(normalized) * limit
+    self.command_peak = command if self.command_peak is None else max(self.command_peak, command)
+    raised = command > LEGACY_STEER_MAX + .5
+    if raised:
+      self.raised_at = now
+    eps = finite(getattr(car, 'steeringTorqueEps', None)) if car is not None else None
+    # Driver input adds assist torque of its own, so only hands-off samples are comparable.
+    if eps is not None and not bool(getattr(car, 'steeringPressed', False)):
+      if raised:
+        self.eps_raised = abs(eps) if self.eps_raised is None else max(self.eps_raised, abs(eps))
+      elif self.raised_at is None or now - self.raised_at > EPS_SETTLE_SECONDS:
+        self.eps_legacy = abs(eps) if self.eps_legacy is None else max(self.eps_legacy, abs(eps))
+    return command
+
+  def observe(self, *, drive, car, delay, torque, parameters, metric, cp=None, applied=None, delay_selection=None, output=None):
     if drive != self.drive:
       self.drive, self.maximum, self.driver_torque = drive, None, None
+      self.command_peak = self.eps_legacy = self.eps_raised = self.raised_at = None
+    command = self.observe_torque_test(car, cp, output, time.monotonic()) if drive is not None else None
     # Driver torque: ~1 s running average so a constant offset is readable while driving straight
     raw_torque = finite(getattr(car, 'steeringTorque', None)) if car is not None else None
     if raw_torque is not None:
@@ -68,8 +113,8 @@ class DeveloperMetrics:
       DeveloperMetric(delay_label, shown(delay_value, suffix=' s')),
       torque_metric('friction', 'FRICTION'),
       torque_metric('factor', 'LAT ACCEL'),
-      DeveloperMetric('STEER RATIO', shown(getattr(parameters, 'steerRatio', None))),
-      DeveloperMetric('STEER STIFF', shown(getattr(parameters, 'stiffnessFactor', None))),
+      DeveloperMetric('CMD TORQUE / PEAK', f"{shown(command, 0)} / {shown(self.command_peak, 0)}"),
+      DeveloperMetric('EPS OUT <=255 / >255', f"{shown(self.eps_legacy, 1)} / {shown(self.eps_raised, 1)}"),
     )
 
 
